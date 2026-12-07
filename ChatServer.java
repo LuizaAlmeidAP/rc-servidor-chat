@@ -13,7 +13,7 @@ public class ChatServer {
 
   //estruturas para guardar os clientes todos e as salas
   static HashMap<SocketChannel, ClientInfo> clients = new HashMap<>();
-    static HashMap<String, ClientInfo> nicks = new HashMap<>();
+  static HashMap<String, ClientInfo> nicks = new HashMap<>();
   static HashMap<String, HashSet<ClientInfo>> rooms = new HashMap<>();
 
 
