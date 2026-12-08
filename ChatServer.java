@@ -38,7 +38,14 @@ public class ChatServer {
       return;
     }
 
-    int port = Integer.parseInt(args[0]);
+    // VALIDA O ARGUMENTO DA PORTA PARA EVITAR CRASH AO ARRANCAR
+    int port;
+    try {
+      port = Integer.parseInt(args[0]);
+    } catch(NumberFormatException e) {
+      System.err.println("porta invalida");
+      return;
+    }
 
     try {
       //esta parte e basicamente a da ficha 5
@@ -46,6 +53,8 @@ public class ChatServer {
       ssc.configureBlocking(false);
 
       ServerSocket ss = ssc.socket();
+      // PERMITE REINICIAR O SERVIDOR NA MESMA PORTA SEM ERRO DE PORTA OCUPADA
+      ss.setReuseAddress(true);
       InetSocketAddress isa = new InetSocketAddress(port);
       ss.bind(isa);
 
@@ -65,11 +74,20 @@ public class ChatServer {
 
         while (it.hasNext()) {
           SelectionKey key = it.next();
+          // REMOVE A CHAVE LOGO PARA NAO REPROCESSAR EVENTOS EM CASO DE ERRO
+          it.remove();
+
+          // IGNORA CHAVES JA CANCELADAS PARA EVITAR CANCELLEDKEYEXCEPTION
+          if (!key.isValid()) {
+            continue;
+          }
 
           if (key.isAcceptable()) {
-            //aceitar ligaçao nova
-            Socket s = ss.accept();
-            SocketChannel sc = s.getChannel();
+            // USA ACCEPT NON-BLOCKING DO CANAL PARA EVITAR BLOQUEIOS OU EXCECOES
+            SocketChannel sc = ssc.accept();
+            if (sc == null) {
+              continue;
+            }
             sc.configureBlocking(false);
 
             sc.register(selector, SelectionKey.OP_READ);
@@ -81,7 +99,6 @@ public class ChatServer {
               readClient(sc, key);
           }
         }
-        keys.clear();
       }
     } catch (IOException ie) {
       System.err.println(ie);
@@ -172,8 +189,9 @@ public class ChatServer {
         if(target == null) {
           sendMsg(c, "ERROR");
         } else {
-          sendMsg(c, "OK");
+          // ENVIA PRIVATE ANTES DE OK PARA FICAR IGUAL AO SERVIDOR DO PROFESSOR
           sendMsg(target, "PRIVATE " + c.nick + " " + p[2]);
+          sendMsg(c, "OK");
         }
         return;
       }
@@ -215,8 +233,8 @@ public class ChatServer {
 
       } else if(cmd.equals("/join")){
 
-        //so pode dar join se ja tiver nick
-        if(c.state == 0 || parts.length != 2 || parts[1].isEmpty()) {
+        // ACEITA ARGUMENTOS EXTRA EM JOIN COMO NO SERVIDOR DO PROFESSOR
+        if(c.state == 0 || parts.length < 2 || parts[1].isEmpty()) {
           sendMsg(c, "ERROR");
           return;
         }
@@ -228,13 +246,7 @@ public class ChatServer {
           sendMsg(c, "OK");
           broadcast(newRoom, "JOINED " + c.nick, c);
         } else {
-          //ja tava noutra sala
-          if(newRoom.equals(c.room)){
-            //se for a mesma sala n sei bem oq fazer, mando so ok
-            sendMsg(c, "OK");
-            return;
-          }
-
+          // ENVIA LEFT E JOINED MESMO AO ENTRAR NA MESMA SALA COMO NO SERVIDOR DO PROFESSOR
           String oldRoom = c.room;
           removeFromRoom(c);
           addToRoom(c, newRoom);
@@ -246,7 +258,8 @@ public class ChatServer {
 
 
       } else if(cmd.equals("/leave")) {
-        if(c.state != 2 || parts.length != 1){
+        // IGNORA ARGUMENTOS EXTRA EM LEAVE COMO NO SERVIDOR DO PROFESSOR
+        if(c.state != 2){
           sendMsg(c, "ERROR");
           return;
         }
@@ -258,10 +271,7 @@ public class ChatServer {
         broadcast(oldRoom, "LEFT " + c.nick, c);
 
       } else if(cmd.equals("/bye")){
-        if(parts.length != 1) {
-          sendMsg(c, "ERROR");
-          return;
-        }
+        // IGNORA ARGUMENTOS EXTRA EM BYE COMO NO SERVIDOR DO PROFESSOR
         disconnect(c, key, true);
 
       } else {
@@ -320,7 +330,8 @@ public class ChatServer {
     HashSet<ClientInfo> set = rooms.get(roomName);
     if(set == null) return;
 
-    for(ClientInfo other : set) {
+    // ITERA SOBRE UMA COPIA DA SALA PARA EVITAR CONCURRENTMODIFICATIONEXCEPTION
+    for(ClientInfo other : new ArrayList<>(set)) {
       if(ignore != null && other == ignore) continue;
       sendMsg(other, msg);
     }
@@ -329,11 +340,21 @@ public class ChatServer {
 
 
   static void sendMsg(ClientInfo c, String msg) {
+    // EVITA ESCREVER NUMA SOCKET NULA OU JA FECHADA
+    if(c == null || c.sc == null || !c.sc.isOpen()) return;
     try{
       ByteBuffer out = ByteBuffer.wrap((msg + "\n").getBytes(StandardCharsets.UTF_8));
-      //loop caso o write nao mande os bytes todos de uma vez (acho q e preciso em nio)
+      // GARANTE ENVIO COMPLETO EM NIO E EVITA LOOP INFINITO SE A SOCKET ENCHER
+      int zeroWrites = 0;
       while(out.hasRemaining()){
-        c.sc.write(out);
+        int w = c.sc.write(out);
+        if(w == 0) {
+          zeroWrites++;
+          if(zeroWrites > 1000) break;
+          Thread.yield();
+        } else {
+          zeroWrites = 0;
+        }
       }
     } catch(IOException e) {
       //nao faço nada aqui, dps qd tentar ler da socket fecha
@@ -361,8 +382,13 @@ public class ChatServer {
     }
     clients.remove(c.sc);
 
+    // LIMPA O BUFFER DO CLIENTE E PROTEGE O FECHO CONTRA CHAVE NULA
+    c.buf.reset();
     try {
-      key.cancel();
+      if(key != null) key.cancel();
+    } catch(Exception e){
+    }
+    try {
       c.sc.close();
     } catch(IOException e){
       //ja devia tar fechada
