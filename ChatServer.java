@@ -312,8 +312,7 @@ public class ChatServer {
 
 
     } else {
-      //mensagem normal, so da se tiver inside ??????
-      //Mensagem normal, mas não esta em inside
+      // so deixa mandar mensagem se ja estiver numa sala (estado inside)
       if(c.state != 2){
         sendMsg(c, "ERROR");
         return;
@@ -325,7 +324,7 @@ public class ChatServer {
         text = text.substring(1);
       }
 
-      //null no fim para mandar para todos incluindo o proprio ????
+      // passa null no ignore pq quem escreveu tambem tem de receber a mensagem
       broadcast(c.room, "MESSAGE " + c.nick + " " + text, null);
     }
   }
@@ -397,7 +396,7 @@ public class ChatServer {
         }
       }
     } catch(IOException e) {
-      //nao faço nada aqui, dps qd tentar ler da socket fecha ?????
+      // se falhar a escrever nao fecha ja, na proxima leitura trata da desconexao
     }
   }
 
@@ -434,7 +433,7 @@ public class ChatServer {
     try {
       c.sc.close();
     } catch(IOException e){
-      //ja devia tar fechada ???????
+      // ignora erro caso a socket ja tenha sido fechada antes
     }
   }
 
