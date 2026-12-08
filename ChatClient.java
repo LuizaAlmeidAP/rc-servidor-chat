@@ -20,21 +20,24 @@ public class ChatClient {
     private Socket socket;
     private BufferedReader in;
     private BufferedWriter out;
-    // SINALIZA QUE A LIGACAO FECHOU PARA IMPEDIR NOVAS ESCRITAS
+    /// Atributo utilizado para sinalizar que ligação terminou e impedir escrita
     private volatile boolean closed = false;
 
 
-    // Método a usar para acrescentar uma string à caixa de texto
+    /// Método a usar para acrescentar uma string à caixa de texto
     // * NÃO MODIFICAR *
     public void printMessage(final String message) {
         chatArea.append(message);
     }
 
 
-    // Construtor
+    /// Construtor:
+    /// - Incializa a interface gráfica como indicado no código base
+    /// - Abre a ligação TCP
+    /// - Configura a ligação para leitura e escrita, utilizando UTF-8 para suportar acentos presentes na lingua portuguesa
     public ChatClient(String server, int port) throws IOException {
 
-        // RECOLOCADO NO CONSTRUTOR PARA RESPEITAR A REGRA NAO MODIFICAR DO ESQUELETO
+
         // Inicialização da interface gráfica --- * NÃO MODIFICAR *
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         JPanel panel = new JPanel();
@@ -67,7 +70,6 @@ public class ChatClient {
 
         // Se for necessário adicionar código de inicialização ao
         // construtor, deve ser colocado aqui
-        // ABRE LIGACAO TCP E CONFIGURA LEITURA E ESCRITA EM UTF-8 PARA SUPORTAR ACENTOS
         socket = new Socket(server, port);
         in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
         out = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
@@ -75,18 +77,21 @@ public class ChatClient {
     }
 
 
-    // Método invocado sempre que o utilizador insere uma mensagem
-    // na caixa de entrada
+    /// Método invocado sempre que o utilizador insere uma mensagem
+    /// na caixa de entrada
     public void newMessage(String message) throws IOException {
-        // IGNORA ENVIO SE A SOCKET AINDA NAO LIGOU OU JA FECHOU
+
+        // Esse if serve para ignorar o envio, caso a Socket ainda não se ligou ou já fechou
         if (out == null || closed || socket == null || socket.isClosed()) {
             return;
         }
-        // REMOVE QUEBRAS DE LINHA PARA NAO PARTIR O PROTOCOLO
+
+        // Retira quebra de linha de forma a não prejudicar o protocolo
         message = message.replace("\r", "").replace("\n", "");
 
         String comando = message.split(" ", 2)[0];
-        // MANTEM COMANDOS DO PROTOCOLO E ADICIONA BARRA EXTRA DE ESCAPE NO RESTO
+
+        // Esse switch serve para lidar com o escape caso a mensagem comece com "/" e o diferenciar de um comando pré definido.
         switch (comando) {
             case "/priv":
             case "/nick":
@@ -102,7 +107,8 @@ public class ChatClient {
                 break;
             }
         }
-        // SINCRONIZA A ESCRITA NA SOCKET E ENVIA IMEDIATAMENTE COM FLUSH
+
+        // Sincroniza a escrita na socket e a envia com o flush
         synchronized (out) {
             out.write(message + "\n");
             out.flush();
@@ -110,23 +116,26 @@ public class ChatClient {
     }
 
 
-    // Método principal do objecto
+    /// Método principal do objecto
     public void run() throws IOException {
-        // CONTROLA SE A SAIDA FOI NORMAL COM BYE OU QUEDA INESPERADA DO SERVIDOR
+
+        /// Variável utilizada para controlar se ocorreu uma queda inesperada do servidor ou foi uma saída normal com BYE
         boolean gotBye = false;
+
         try {
             String line;
             while ((line = in.readLine()) != null) {
 
-                //formata a mensagem de acordo com o que recebe do servidor
                 final String message = formatMessage(line);
-                // ATUALIZA A AREA DE CHAT NA THREAD DO SWING PARA EVITAR CONFLITOS
+
+                // Atualiza a área de Chat na thread do swing para evitar conflitos
                 SwingUtilities.invokeLater(new Runnable() {
                     @Override
                     public void run() {
                         printMessage(message + "\n");
                     }
                 });
+
                 //Ligação terminada
                 if (line.equals("BYE")) {
                     gotBye = true;
@@ -134,7 +143,8 @@ public class ChatClient {
                 }
 
             }
-            // AVISA O UTILIZADOR SE O SERVIDOR FECHAR A LIGACAO SEM ENVIAR BYE
+
+            // Serve para avisar o utilizador caso o servidor fechar a ligação sem enviar BYE
             if (!gotBye) {
                 SwingUtilities.invokeLater(new Runnable() {
                     @Override
@@ -144,7 +154,9 @@ public class ChatClient {
                 });
             }
         } catch (IOException ex) {
-            // MOSTRA MENSAGEM DE ERRO NA THREAD DO SWING SE A LIGACAO CAIR
+
+
+            // Serve para mostrar mensagem de erro na thread do swing caso a ligação cair
             SwingUtilities.invokeLater(new Runnable() {
                 @Override
                 public void run() {
@@ -152,7 +164,8 @@ public class ChatClient {
                 }
             });
         } finally {
-            // MARCA COMO FECHADO, BLOQUEIA A CAIXA NA THREAD DO SWING E FECHA A SOCKET
+
+            // Marca como fechada, bloqueia a caixa na thread so swing e fecha a socket
             closed = true;
             SwingUtilities.invokeLater(new Runnable() {
                 @Override
@@ -169,8 +182,10 @@ public class ChatClient {
         }
     }
 
+    /// Metódo utlizado para formatar a mensagem de acordo com a resposta do servidor
     public String formatMessage(String line) {
-        // PROTEGE CONTRA LINHAS NULAS PARA EVITAR NULLPOINTEREXCEPTION
+
+        // Esse "if" serve para evitar error devido a linhas nulas que podem levar a NullPointException
         if (line == null) {
             return "";
         }
@@ -187,48 +202,33 @@ public class ChatClient {
             }
             case "MESSAGE": {
                 String[] dividida = line.split(" ", 3);
-                // PROTEGE CONTRA MENSAGENS INCOMPLETAS PARA EVITAR ARRAYINDEXOUTOFBOUNDSEXCEPTION
-                if (dividida.length < 3) {
-                    return line;
-                }
+                if (messageIncomplete(dividida, 3)) return line;
                 String name = dividida[1];
                 String message = dividida[2];
                 return name + ": " + message;
             }
             case "NEWNICK": {
                 String[] dividida = line.split(" ", 3);
-                // PROTEGE CONTRA MENSAGENS INCOMPLETAS PARA EVITAR ARRAYINDEXOUTOFBOUNDSEXCEPTION
-                if (dividida.length < 3) {
-                    return line;
-                }
+                if (messageIncomplete(dividida, 3)) return line;
                 String nick = dividida[1];
                 String newNick = dividida[2];
                 return nick + " mudou de nome para " + newNick;
             }
             case "JOINED": {
                 String[] dividida = line.split(" ", 2);
-                // PROTEGE CONTRA MENSAGENS INCOMPLETAS PARA EVITAR ARRAYINDEXOUTOFBOUNDSEXCEPTION
-                if (dividida.length < 2) {
-                    return line;
-                }
+                if (messageIncomplete(dividida, 2)) return line;
                 String name = dividida[1];
                 return name + " entrou.";
             }
             case "LEFT": {
                 String[] dividida = line.split(" ", 2);
-                // PROTEGE CONTRA MENSAGENS INCOMPLETAS PARA EVITAR ARRAYINDEXOUTOFBOUNDSEXCEPTION
-                if (dividida.length < 2) {
-                    return line;
-                }
+                if (messageIncomplete(dividida, 2)) return line;
                 String name = dividida[1];
                 return name + " saiu.";
             }
             case "PRIVATE": {
                 String[] dividida = line.split(" ", 3);
-                // PROTEGE CONTRA MENSAGENS INCOMPLETAS PARA EVITAR ARRAYINDEXOUTOFBOUNDSEXCEPTION
-                if (dividida.length < 3) {
-                    return line;
-                }
+                if (messageIncomplete(dividida, 3)) return line;
                 String name = dividida[1];
                 String message = dividida[2];
                 return "Mensagem privada de " + name + ": " + message;
@@ -239,8 +239,15 @@ public class ChatClient {
         }
     }
 
+    /// Método serve para proteger o código em caso de mensagens incompletas que podem levar a ArrayIndexOutOfBoundsException
+    /// Recebe: um array de String e um limitador.
+    /// Devolve um booleano
+    public boolean messageIncomplete (String [] dividida, int limit){
+        return dividida.length < limit;
+    }
 
-    // Instancia o ChatClient e arranca-o invocando o seu método run()
+
+    /// Instancia o ChatClient e arranca-o invocando o seu método run()
     // * NÃO MODIFICAR *
     public static void main(String[] args) throws IOException {
         ChatClient client = new ChatClient(args[0], Integer.parseInt(args[1]));

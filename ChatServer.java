@@ -7,23 +7,33 @@ import java.util.*;
 
 public class ChatServer {
 
-  //buffer para ler cenas da socket, deixei 16k igual a ficha 5
+
+  //Buffer utlizado para ler informações da Socket, utilizando 16K seguindo o modelo da ficha 5
   static private final ByteBuffer buffer = ByteBuffer.allocate(16384);
 
 
-  //estruturas para guardar os clientes todos e as salas
+
+  // Estruturas utilizadas para guardar os clientes e as sals
   static HashMap<SocketChannel, ClientInfo> clients = new HashMap<>();
   static HashMap<String, ClientInfo> nicks = new HashMap<>();
   static HashMap<String, HashSet<ClientInfo>> rooms = new HashMap<>();
 
 
-
+  /// Classe utilizada para guardar as informações dos clientes
   static class ClientInfo {
     SocketChannel sc;
-    int state = 0; //0 init, 1 outside, 2 inside (mais facil c ints q enums)
+
+    /// Valores possiveis e seus significados
+    /// - init: 0
+    /// - outside: 1
+    /// - inside: 2
+    int state = 0;
+
     String nick = null;
-      String room = null;
-    ByteArrayOutputStream buf = new ByteArrayOutputStream(); //guardar os bocados ate aparecer um \n
+    String room = null;
+
+    // Guarda dados até encontrar um '\n'
+    ByteArrayOutputStream buf = new ByteArrayOutputStream();
     boolean closed = false;
 
     ClientInfo(SocketChannel sc){
@@ -34,26 +44,28 @@ public class ChatServer {
 
   public static void main(String args[]) throws Exception {
     if(args.length < 1) {
-      System.out.println("falta meter a porta");
+      System.out.println("Não foi colocada a porta, conexão inválida.");
       return;
     }
 
-    // VALIDA O ARGUMENTO DA PORTA PARA EVITAR CRASH AO ARRANCAR
+
+    //Válida o argumento da porta de forma a evitar problemas posteriores
     int port;
     try {
       port = Integer.parseInt(args[0]);
     } catch(NumberFormatException e) {
-      System.err.println("porta invalida");
+      System.err.println("Porta inválida.");
       return;
     }
 
     try {
-      //esta parte e basicamente a da ficha 5
+
       ServerSocketChannel ssc = ServerSocketChannel.open();
       ssc.configureBlocking(false);
 
       ServerSocket ss = ssc.socket();
-      // PERMITE REINICIAR O SERVIDOR NA MESMA PORTA SEM ERRO DE PORTA OCUPADA
+
+      // Permite a reinicialização do servidor na mesma porta, sem erro de porta ocupada
       ss.setReuseAddress(true);
       InetSocketAddress isa = new InetSocketAddress(port);
       ss.bind(isa);
@@ -61,7 +73,7 @@ public class ChatServer {
       Selector selector = Selector.open();
       ssc.register(selector, SelectionKey.OP_ACCEPT);
 
-      //System.out.println("a correr na porta " + port);
+
 
       while (true) {
         int num = selector.select();
@@ -74,16 +86,19 @@ public class ChatServer {
 
         while (it.hasNext()) {
           SelectionKey key = it.next();
-          // REMOVE A CHAVE LOGO PARA NAO REPROCESSAR EVENTOS EM CASO DE ERRO
+
+          // Remove a chave de forma a não reprocessar eventos em caso de erro
           it.remove();
 
-          // IGNORA CHAVES JA CANCELADAS PARA EVITAR CANCELLEDKEYEXCEPTION
+
+          // Esse "if" serve para ignorar as chaves canceladas de forma a evitar CancelledKeyException
           if (!key.isValid()) {
             continue;
           }
 
           if (key.isAcceptable()) {
-            // USA ACCEPT NON-BLOCKING DO CANAL PARA EVITAR BLOQUEIOS OU EXCECOES
+
+            // Utiliza accept non-blocking do canal para evitar bloqueios ou exceções
             SocketChannel sc = ssc.accept();
             if (sc == null) {
               continue;
@@ -92,7 +107,6 @@ public class ChatServer {
 
             sc.register(selector, SelectionKey.OP_READ);
             clients.put(sc, new ClientInfo(sc));
-            //nao posso mandar boas vindas pq o enunciado diz q estraga os testes
 
           } else if (key.isReadable()) {
               SocketChannel sc = (SocketChannel) key.channel();
@@ -107,6 +121,7 @@ public class ChatServer {
 
 
 
+  /// Metódo utilizado para ler o cliente do canal indicado.
   static void readClient(SocketChannel sc, SelectionKey key){
     ClientInfo c = clients.get(sc);
     if(c == null || c.closed) return;
@@ -117,20 +132,22 @@ public class ChatServer {
     try{
       n = sc.read(buffer);
     } catch(IOException e){
-      //acho q isto acontece qd o cliente fecha a janela de repente
+
+      // Caso o cliente feche a janela de Chat de repente, o cliente deve ser desconectado do servidor
       disconnect(c, key, false);
       return;
     }
 
     if(n == -1) {
-      //cliente fechou a socket
+
+      // O cliente fechou a socket e deve ser desconectado
       disconnect(c, key, false);
       return;
     }
     if(n == 0) return;
 
     buffer.flip();
-    //copiar para o buffer do cliente pq o tcp nao garante q venha uma linha inteira
+    //Copia o buffer do cliente, pois o TCP não garante que venha uma linha inteira
     while(buffer.hasRemaining()){
       c.buf.write(buffer.get());
     }
@@ -139,12 +156,14 @@ public class ChatServer {
     byte[] data = c.buf.toByteArray();
     int start = 0;
 
-    //percorrer os bytes a procura de \n
+
+    //Percorre os bytes á procura de '\n'
     for(int i = 0; i < data.length; i++) {
       if(data[i] == '\n'){
         int end = i;
 
-        //se tiver \r antes do \n (tipo windows ou telnet) tirar fora
+
+        //Caso tiver um '\r' antes do '\n', como no windows ou telnet, retirar-lo.
         if(end > start && data[end - 1] == '\r') {
           end--;
         }
@@ -152,34 +171,39 @@ public class ChatServer {
         String line = new String(data, start, end - start, StandardCharsets.UTF_8);
         start = i + 1;
 
-        //System.out.println("debug linha: " + line);
+
         handleLine(c, key, line);
 
-        //se o cliente fez /bye e mandou mais linhas no mm pacote tem de parar logo
+
+        //Caso o cliente enviou "/bye" e acrecentou mais linhas no pacote, tem de ser fechado
         if(c.closed){
           return;
         }
       }
     }
 
-    //limpar o q ja foi lido e deixar la o resto q ainda nao tem enter (teste do ctrl-d)
+
+    //Limpar o que foi lido e deixar o resto que ainda não tem enter (teste do ctrl-d
     c.buf.reset();
     if(start < data.length){
         c.buf.write(data, start, data.length - start);
     }
   }
 
-
+/// Método utilizado para lidar com a linha recebida do cliente e tomar decições com base nelas.
   static void handleLine(ClientInfo c, SelectionKey key, String line) {
 
-    //se começar so por uma barra e comando, se tiver duas ou mais ja e msg c escape
+
+    //Se começar só com uma '/' + comando, e não for "//" (mensagem com escape)
     if(line.startsWith("/") && !line.startsWith("//")){
 
-      //extra do /priv, pus antes do split normal pq a msg pode ter varios espacos
+
+      //Extra do /priv, está antes do split porque a mensagem pode ter vários espaços
       if(line.startsWith("/priv ")) {
         String[] p = line.split(" ", 3);
 
-        //se ainda estiver em init nao tem nick por isso da erro
+
+        // Se ainda estiver em init e não tem nick, deve devolver ERROR
         if(c.state == 0 || p.length < 3 || p[1].isEmpty() || p[2].isEmpty()){
           sendMsg(c, "ERROR");
           return;
@@ -189,7 +213,8 @@ public class ChatServer {
         if(target == null) {
           sendMsg(c, "ERROR");
         } else {
-          // ENVIA PRIVATE ANTES DE OK PARA FICAR IGUAL AO SERVIDOR DO PROFESSOR
+
+          // Envia PRIVATE antes de OK, de forma a seguir o modelo do servidor do professor
           sendMsg(target, "PRIVATE " + c.nick + " " + p[2]);
           sendMsg(c, "OK");
         }
@@ -207,7 +232,8 @@ public class ChatServer {
         }
 
         String newNick = parts[1];
-        //ver se ja ta ocupado
+
+        // Ver se o nick já esta ocupado por um utilizador
         if(nicks.containsKey(newNick)) {
           sendMsg(c, "ERROR");
           return;
@@ -221,19 +247,21 @@ public class ChatServer {
         nicks.put(newNick, c);
 
         if(c.state == 0) {
-          c.state = 1; //passa para outside
+          c.state = 1;//Mudar o state para outside
           sendMsg(c, "OK");
         } else if(c.state == 1){
           sendMsg(c, "OK");
         } else {
-          //tava numa sala, avisar os outros do nick novo
+
+          //O Cliente estava em uma sala, os outros clientes da sala devem ser avisados da mudança de nick
           sendMsg(c, "OK");
           broadcast(c.room, "NEWNICK " + oldNick + " " + newNick, c);
         }
 
       } else if(cmd.equals("/join")){
 
-        // ACEITA ARGUMENTOS EXTRA EM JOIN COMO NO SERVIDOR DO PROFESSOR
+
+        // Aceita argumentos extra em JOIN como no servidor do professor
         if(c.state == 0 || parts.length < 2 || parts[1].isEmpty()) {
           sendMsg(c, "ERROR");
           return;
@@ -246,7 +274,8 @@ public class ChatServer {
           sendMsg(c, "OK");
           broadcast(newRoom, "JOINED " + c.nick, c);
         } else {
-          // ENVIA LEFT E JOINED MESMO AO ENTRAR NA MESMA SALA COMO NO SERVIDOR DO PROFESSOR
+
+          // Eniva LEFT e JOINED mesmo ao entrar na mesma sala, como no modelo do professor
           String oldRoom = c.room;
           removeFromRoom(c);
           addToRoom(c, newRoom);
@@ -258,7 +287,8 @@ public class ChatServer {
 
 
       } else if(cmd.equals("/leave")) {
-        // IGNORA ARGUMENTOS EXTRA EM LEAVE COMO NO SERVIDOR DO PROFESSOR
+
+        // Ignora argumentos extra em LEAVE como no servidor do professor
         if(c.state != 2){
           sendMsg(c, "ERROR");
           return;
@@ -271,17 +301,19 @@ public class ChatServer {
         broadcast(oldRoom, "LEFT " + c.nick, c);
 
       } else if(cmd.equals("/bye")){
-        // IGNORA ARGUMENTOS EXTRA EM BYE COMO NO SERVIDOR DO PROFESSOR
+
+        // Ignora argumentos extra em BYE como no servidor do professor
         disconnect(c, key, true);
 
       } else {
-        //comando q nao existe
+        //Caso receba um comando inexistente
         sendMsg(c, "ERROR");
       }
 
 
     } else {
-      //mensagem normal, so da se tiver inside
+      //mensagem normal, so da se tiver inside ??????
+      //Mensagem normal, mas não esta em inside
       if(c.state != 2){
         sendMsg(c, "ERROR");
         return;
@@ -289,21 +321,23 @@ public class ChatServer {
 
       String text = line;
       if(text.startsWith("//")) {
-        //tirar a barra a mais do escape
+        //Retira a barra extra do escape
         text = text.substring(1);
       }
 
-      //null no fim para mandar para todos incluindo o proprio
+      //null no fim para mandar para todos incluindo o proprio ????
       broadcast(c.room, "MESSAGE " + c.nick + " " + text, null);
     }
   }
 
 
 
+  ///  Método utilizado para adicionar Cliente a sala desejada.
   static void addToRoom(ClientInfo c, String roomName){
     HashSet<ClientInfo> set = rooms.get(roomName);
     if(set == null) {
-      //se a sala ainda nao existe cria agora
+
+      // Caso a sala não exista, uma sala com esse nome será criada
       set = new HashSet<>();
       rooms.put(roomName, set);
     }
@@ -311,6 +345,7 @@ public class ChatServer {
     c.room = roomName;
   }
 
+  ///  Método utilizado para retirar um Cliente da sala que ele está.
   static void removeFromRoom(ClientInfo c) {
     if(c.room == null) return;
 
@@ -318,19 +353,22 @@ public class ChatServer {
     if(set != null){
       set.remove(c);
       if(set.isEmpty()) {
-        rooms.remove(c.room); //apagar sala vazia senao fica memoria a toa
+        // Se a sala ficar vazia, ela é apagada da mémoria
+        rooms.remove(c.room);
       }
     }
     c.room = null;
   }
 
 
-  //manda msg para toda a gente da sala menos o ignore (se ignore for null vai para todos)
+
+  /// Método para enviar a mesma mensagem a todos os clientes da sala, menos o ignore (caso exista)
   static void broadcast(String roomName, String msg, ClientInfo ignore){
     HashSet<ClientInfo> set = rooms.get(roomName);
     if(set == null) return;
 
-    // ITERA SOBRE UMA COPIA DA SALA PARA EVITAR CONCURRENTMODIFICATIONEXCEPTION
+
+    // Itera sobre uma copia da sala de forma a evitar ConcurrentModificationException
     for(ClientInfo other : new ArrayList<>(set)) {
       if(ignore != null && other == ignore) continue;
       sendMsg(other, msg);
@@ -339,12 +377,14 @@ public class ChatServer {
 
 
 
+  /// Método utilizado para enviar mensagem.
   static void sendMsg(ClientInfo c, String msg) {
-    // EVITA ESCREVER NUMA SOCKET NULA OU JA FECHADA
+
+    // Esse "if" serve para evitar escrita em uma Socket nula ou fechada
     if(c == null || c.sc == null || !c.sc.isOpen()) return;
     try{
       ByteBuffer out = ByteBuffer.wrap((msg + "\n").getBytes(StandardCharsets.UTF_8));
-      // GARANTE ENVIO COMPLETO EM NIO E EVITA LOOP INFINITO SE A SOCKET ENCHER
+      // Garante envio completo em NIO e evita loop infinito caso a socket se encher
       int zeroWrites = 0;
       while(out.hasRemaining()){
         int w = c.sc.write(out);
@@ -357,11 +397,12 @@ public class ChatServer {
         }
       }
     } catch(IOException e) {
-      //nao faço nada aqui, dps qd tentar ler da socket fecha
+      //nao faço nada aqui, dps qd tentar ler da socket fecha ?????
     }
   }
 
 
+  ///  Método utilizado para desconectar o Cliente do servidor
   static void disconnect(ClientInfo c, SelectionKey key, boolean sendBye){
     if(c.closed) return;
     c.closed = true;
@@ -370,7 +411,8 @@ public class ChatServer {
       sendMsg(c, "BYE");
     }
 
-    //se tava numa sala avisar os outros q saiu
+
+    // Esse "if" serve para o caso do Cliente estar em uma sala, os outros utilizadores devem ser avisados que o Cliente saiu
     if(c.state == 2 && c.room != null) {
       String oldRoom = c.room;
       removeFromRoom(c);
@@ -382,7 +424,8 @@ public class ChatServer {
     }
     clients.remove(c.sc);
 
-    // LIMPA O BUFFER DO CLIENTE E PROTEGE O FECHO CONTRA CHAVE NULA
+
+    // Limpa o buffer do Cliente e protege o fechamento contra chave nula
     c.buf.reset();
     try {
       if(key != null) key.cancel();
@@ -391,7 +434,7 @@ public class ChatServer {
     try {
       c.sc.close();
     } catch(IOException e){
-      //ja devia tar fechada
+      //ja devia tar fechada ???????
     }
   }
 
